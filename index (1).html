@@ -1,0 +1,1409 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Catatan Keuangan Pribadi</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo } = React;
+
+    const STORAGE_KEY = 'catatan_keuangan_pribadi_v1';
+
+    const DEFAULT_KEYWORDS = [
+      { id: 'masuk', label: 'Masuk', type: 'income', color: 'emerald', desc: 'Pemasukan utama (gaji / tambahan)' },
+      { id: 'luar', label: 'Luar', type: 'expense', color: 'rose', desc: 'Pengeluaran harian, tagihan, jajan, bensin' },
+      { id: 'tabungan', label: 'Tabungan', type: 'saving', color: 'sky', desc: 'Uang yang disisihkan untuk tabungan' },
+      { id: 'target', label: 'Target', type: 'saving', color: 'violet', desc: 'Dana tujuan dengan tenggat waktu' },
+      { id: 'darurat', label: 'Darurat', type: 'saving', color: 'amber', desc: 'Dana darurat saat gaji masuk' },
+      { id: 'sedekah', label: 'Sedekah', type: 'expense', color: 'teal', desc: 'Alokasi berbagi saat gaji atau pengeluaran' },
+    ];
+
+    const DEFAULT_SETTINGS = {
+      estimatedSalary: 2150000,
+      paydayDate: 28,
+      weeklySafeLimit: 125000,
+      weeklyMaxLimit: 150000,
+    };
+
+    const DEFAULT_TEMPLATES = [
+      { id: 'tpl-1', keyword: 'masuk', title: 'Estimasi Gaji Bulanan', amount: 2150000, isJajan: false },
+      { id: 'tpl-2', keyword: 'luar', title: 'Bensin Bulanan', amount: 250000, isJajan: false },
+      { id: 'tpl-3', keyword: 'luar', title: 'Tagihan Rutin Bulanan', amount: 450000, isJajan: false },
+      { id: 'tpl-4', keyword: 'luar', title: 'Wi-Fi Bulanan', amount: 300000, isJajan: false },
+      { id: 'tpl-5', keyword: 'luar', title: 'PDAM Bulanan', amount: 45000, isJajan: false },
+      { id: 'tpl-6', keyword: 'darurat', title: 'Sisihan Dana Darurat', amount: 150000, isJajan: false },
+      { id: 'tpl-7', keyword: 'sedekah', title: 'Sisihan Sedekah', amount: 100000, isJajan: false },
+      { id: 'tpl-8', keyword: 'tabungan', title: 'Sisihan Tabungan', amount: 250000, isJajan: false },
+    ];
+
+    const COLOR_MAP = {
+      emerald: { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200', badge: 'bg-emerald-100 text-emerald-800', dot: 'bg-emerald-500' },
+      rose: { bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200', badge: 'bg-rose-100 text-rose-800', dot: 'bg-rose-500' },
+      sky: { bg: 'bg-sky-50', text: 'text-sky-700', border: 'border-sky-200', badge: 'bg-sky-100 text-sky-800', dot: 'bg-sky-500' },
+      violet: { bg: 'bg-violet-50', text: 'text-violet-700', border: 'border-violet-200', badge: 'bg-violet-100 text-violet-800', dot: 'bg-violet-500' },
+      amber: { bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200', badge: 'bg-amber-100 text-amber-800', dot: 'bg-amber-500' },
+      teal: { bg: 'bg-teal-50', text: 'text-teal-700', border: 'border-teal-200', badge: 'bg-teal-100 text-teal-800', dot: 'bg-teal-500' },
+      indigo: { bg: 'bg-indigo-50', text: 'text-indigo-700', border: 'border-indigo-200', badge: 'bg-indigo-100 text-indigo-800', dot: 'bg-indigo-500' },
+      orange: { bg: 'bg-orange-50', text: 'text-orange-700', border: 'border-orange-200', badge: 'bg-orange-100 text-orange-800', dot: 'bg-orange-500' },
+    };
+
+    const getCurrentMonthKey = () => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    };
+
+    const getTodayDateStr = () => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    };
+
+    const formatRupiah = (num) => {
+      const n = Number(num) || 0;
+      const sign = n < 0 ? '-' : '';
+      return sign + 'Rp' + Math.abs(Math.round(n)).toLocaleString('id-ID');
+    };
+
+    const parseAmountToken = (raw) => {
+      if (!raw) return null;
+      let cleaned = raw.toLowerCase().trim().replace(/rp/gi, '').replace(/\s+/g, '');
+
+      const jtMatch = cleaned.match(/^(\d+(?:[.,]\d+)?)(jt|juta)$/);
+      if (jtMatch) {
+        const val = parseFloat(jtMatch[1].replace(',', '.'));
+        return isNaN(val) ? null : Math.round(val * 1000000);
+      }
+
+      const kMatch = cleaned.match(/^(\d+(?:[.,]\d+)?)(k|rb|ribu)$/);
+      if (kMatch) {
+        const val = parseFloat(kMatch[1].replace(',', '.'));
+        return isNaN(val) ? null : Math.round(val * 1000);
+      }
+
+      if (/^\d{1,3}([.,]\d{3})+$/.test(cleaned)) {
+        const digitsOnly = cleaned.replace(/[.,]/g, '');
+        const val = parseInt(digitsOnly, 10);
+        return isNaN(val) ? null : val;
+      }
+
+      const plainMatch = cleaned.match(/^(\d+(?:[.,]\d+)?)$/);
+      if (plainMatch) {
+        const val = parseFloat(plainMatch[1].replace(',', '.'));
+        return isNaN(val) ? null : Math.round(val);
+      }
+
+      return null;
+    };
+
+    const getWeekOfMonth = (dateStr) => {
+      const parts = (dateStr || '').split('-');
+      const day = parseInt(parts[2] || '1', 10);
+      if (day <= 7) return 1;
+      if (day <= 14) return 2;
+      if (day <= 21) return 3;
+      return 4;
+    };
+
+    const loadInitialState = () => {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          return {
+            keywords: Array.isArray(parsed.keywords) && parsed.keywords.length ? parsed.keywords : DEFAULT_KEYWORDS,
+            settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+            templates: Array.isArray(parsed.templates) ? parsed.templates : DEFAULT_TEMPLATES,
+            transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+            goals: Array.isArray(parsed.goals) ? parsed.goals : [
+              { id: 'goal-1', name: 'Target Renovasi Rumah', targetAmount: 10000000, savedAmount: 0, deadline: '2027-12-31' },
+            ],
+          };
+        }
+      } catch (e) {
+        console.error('Gagal memuat data lokal:', e);
+      }
+      return {
+        keywords: DEFAULT_KEYWORDS,
+        settings: DEFAULT_SETTINGS,
+        templates: DEFAULT_TEMPLATES,
+        transactions: [],
+        goals: [
+          { id: 'goal-1', name: 'Target Renovasi Rumah', targetAmount: 10000000, savedAmount: 0, deadline: '2027-12-31' },
+        ],
+      };
+    };
+
+    function App() {
+      const [state, setState] = useState(loadInitialState);
+      const [activeTab, setActiveTab] = useState('catat');
+      const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthKey());
+
+      const [quickText, setQuickText] = useState('');
+      const [quickDate, setQuickDate] = useState(getTodayDateStr());
+      const [quickIsJajan, setQuickIsJajan] = useState(false);
+      const [feedback, setFeedback] = useState(null);
+
+      const [manualKeyword, setManualKeyword] = useState('luar');
+      const [manualAmount, setManualAmount] = useState('');
+      const [manualNote, setManualNote] = useState('');
+      const [manualDate, setManualDate] = useState(getTodayDateStr());
+      const [manualIsJajan, setManualIsJajan] = useState(false);
+
+      const [repairTab, setRepairTab] = useState('keywords');
+
+      const [newKwLabel, setNewKwLabel] = useState('');
+      const [newKwType, setNewKwType] = useState('expense');
+      const [newKwColor, setNewKwColor] = useState('indigo');
+      const [newKwDesc, setNewKwDesc] = useState('');
+
+      const [budgetDraft, setBudgetDraft] = useState(state.settings);
+
+      const [tplKeyword, setTplKeyword] = useState('luar');
+      const [tplTitle, setTplTitle] = useState('');
+      const [tplAmount, setTplAmount] = useState('');
+      const [tplIsJajan, setTplIsJajan] = useState(false);
+
+      const [goalName, setGoalName] = useState('');
+      const [goalTarget, setGoalTarget] = useState('');
+      const [goalDeadline, setGoalDeadline] = useState('');
+      const [goalTopupMap, setGoalTopupMap] = useState({});
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (e) {
+          console.error('Gagal menyimpan data lokal:', e);
+        }
+      }, [state]);
+
+      useEffect(() => {
+        setBudgetDraft(state.settings);
+      }, [state.settings]);
+
+      const notify = (type, message) => {
+        setFeedback({ type, message });
+        setTimeout(() => {
+          setFeedback((prev) => (prev && prev.message === message ? null : prev));
+        }, 4000);
+      };
+
+      const addTransaction = ({ keywordId, amount, note, date, isJajan = false }) => {
+        const kwObj = state.keywords.find((k) => k.id === keywordId) || state.keywords[0];
+        const parsedAmt = typeof amount === 'number' ? amount : parseAmountToken(String(amount));
+        if (!parsedAmt || parsedAmt <= 0) {
+          notify('error', 'Nominal tidak valid. Contoh: 35k, 200.000, atau 2.15jt');
+          return false;
+        }
+        const txDate = date || getTodayDateStr();
+        const monthKey = txDate.slice(0, 7);
+        const lowerNote = (note || '').toLowerCase();
+        const detectedJajan =
+          isJajan ||
+          /\b(jajan|kopi|americano|es|cemilan|snack|ngopi|bakso|mie|gorengan|french|fries|fried)\b/i.test(lowerNote);
+
+        const newTx = {
+          id: 'tx-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          keyword: kwObj ? kwObj.id : 'luar',
+          amount: parsedAmt,
+          note: (note || (kwObj ? kwObj.label : 'Transaksi')).trim(),
+          date: txDate,
+          monthKey,
+          isJajan: kwObj && kwObj.id === 'luar' ? detectedJajan : false,
+        };
+
+        setState((prev) => ({
+          ...prev,
+          transactions: [newTx, ...prev.transactions],
+        }));
+        setSelectedMonth(monthKey);
+        notify('success', `Tercatat [${kwObj ? kwObj.label : 'Luar'}] ${formatRupiah(parsedAmt)} (${newTx.note})`);
+        return true;
+      };
+
+      const handleQuickSubmit = (e) => {
+        e.preventDefault();
+        const raw = quickText.trim();
+        if (!raw) return;
+
+        const lines = raw.split(/\r?\n|;/).map((l) => l.trim()).filter(Boolean);
+        let addedCount = 0;
+
+        for (const line of lines) {
+          const tokens = line.replace(/[:\-]+/g, ' ').trim().split(/\s+/);
+          let matchedKw = null;
+          let startIdx = 0;
+
+          if (tokens.length > 0) {
+            const firstLower = tokens[0].toLowerCase();
+            const found = state.keywords.find(
+              (k) => k.id.toLowerCase() === firstLower || k.label.toLowerCase() === firstLower
+            );
+            if (found) {
+              matchedKw = found.id;
+              startIdx = 1;
+            }
+          }
+
+          if (!matchedKw) {
+            for (const k of state.keywords) {
+              const escaped = k.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const regex = new RegExp(`\\b${escaped}\\b`, 'i');
+              if (regex.test(line)) {
+                matchedKw = k.id;
+                break;
+              }
+            }
+          }
+
+          if (!matchedKw) {
+            matchedKw = 'luar';
+          }
+
+          let foundAmount = null;
+          let amountTokenIndex = -1;
+          for (let i = startIdx; i < tokens.length; i++) {
+            const amt = parseAmountToken(tokens[i]);
+            if (amt && amt > 0) {
+              foundAmount = amt;
+              amountTokenIndex = i;
+              break;
+            }
+          }
+
+          if (!foundAmount) {
+            for (let i = 0; i < tokens.length; i++) {
+              const amt = parseAmountToken(tokens[i]);
+              if (amt && amt > 0) {
+                foundAmount = amt;
+                amountTokenIndex = i;
+                break;
+              }
+            }
+          }
+
+          const noteTokens = tokens.filter((_, idx) => {
+            if (startIdx === 1 && idx === 0) return false;
+            if (idx === amountTokenIndex) return false;
+            return true;
+          });
+
+          const cleanNote = noteTokens.join(' ').replace(/[()]/g, '').trim();
+
+          if (foundAmount) {
+            const ok = addTransaction({
+              keywordId: matchedKw,
+              amount: foundAmount,
+              note: cleanNote || line,
+              date: quickDate,
+              isJajan: quickIsJajan,
+            });
+            if (ok) addedCount++;
+          } else {
+            notify('error', `Tidak menemukan nominal pada baris: "${line}"`);
+          }
+        }
+
+        if (addedCount > 0) {
+          setQuickText('');
+          setQuickIsJajan(false);
+        }
+      };
+
+      const handleManualSubmit = (e) => {
+        e.preventDefault();
+        const amt = parseAmountToken(manualAmount);
+        if (!amt) {
+          notify('error', 'Masukkan nominal yang valid.');
+          return;
+        }
+        const ok = addTransaction({
+          keywordId: manualKeyword,
+          amount: amt,
+          note: manualNote,
+          date: manualDate,
+          isJajan: manualIsJajan,
+        });
+        if (ok) {
+          setManualAmount('');
+          setManualNote('');
+          setManualIsJajan(false);
+        }
+      };
+
+      const applyRoutineTemplates = () => {
+        if (!state.templates.length) {
+          notify('error', 'Template pos rutin masih kosong. Tambahkan di menu PERBAIKAN.');
+          return;
+        }
+        const targetDate = `${selectedMonth}-01`;
+        const batch = state.templates.map((tpl, idx) => ({
+          id: 'tpltx-' + Date.now() + '-' + idx,
+          keyword: tpl.keyword,
+          amount: Number(tpl.amount) || 0,
+          note: `${tpl.title} (Pos Rutin)`,
+          date: targetDate,
+          monthKey: selectedMonth,
+          isJajan: Boolean(tpl.isJajan),
+        }));
+
+        setState((prev) => ({
+          ...prev,
+          transactions: [...batch, ...prev.transactions],
+        }));
+        notify('success', `${batch.length} pos rutin bulan ${selectedMonth} berhasil diterapkan.`);
+      };
+
+      const deleteTransaction = (id) => {
+        setState((prev) => ({
+          ...prev,
+          transactions: prev.transactions.filter((t) => t.id !== id),
+        }));
+        notify('info', 'Transaksi dihapus.');
+      };
+
+      const availableMonths = useMemo(() => {
+        const set = new Set([getCurrentMonthKey(), selectedMonth]);
+        state.transactions.forEach((t) => {
+          if (t.monthKey) set.add(t.monthKey);
+        });
+        return Array.from(set).sort().reverse();
+      }, [state.transactions, selectedMonth]);
+
+      const monthTransactions = useMemo(() => {
+        return state.transactions.filter((t) => t.monthKey === selectedMonth);
+      }, [state.transactions, selectedMonth]);
+
+      const summary = useMemo(() => {
+        const totalsByKw = {};
+        state.keywords.forEach((k) => {
+          totalsByKw[k.id] = 0;
+        });
+
+        let totalIncome = 0;
+        let totalExpense = 0;
+        let totalSaving = 0;
+        let totalJajan = 0;
+        const weeklyJajan = { 1: 0, 2: 0, 3: 0, 4: 0 };
+
+        monthTransactions.forEach((tx) => {
+          const kwObj = state.keywords.find((k) => k.id === tx.keyword);
+          const amt = Number(tx.amount) || 0;
+          if (totalsByKw[tx.keyword] !== undefined) {
+            totalsByKw[tx.keyword] += amt;
+          } else {
+            totalsByKw[tx.keyword] = amt;
+          }
+
+          const kwType = kwObj ? kwObj.type : 'expense';
+          if (kwType === 'income') {
+            totalIncome += amt;
+          } else if (kwType === 'saving') {
+            totalSaving += amt;
+          } else {
+            totalExpense += amt;
+          }
+
+          if (tx.keyword === 'luar' && tx.isJajan) {
+            totalJajan += amt;
+            const wk = getWeekOfMonth(tx.date);
+            weeklyJajan[wk] = (weeklyJajan[wk] || 0) + amt;
+          }
+        });
+
+        const remainingCash = totalIncome - totalExpense - totalSaving;
+        return {
+          totalsByKw,
+          totalIncome,
+          totalExpense,
+          totalSaving,
+          totalJajan,
+          weeklyJajan,
+          remainingCash,
+        };
+      }, [monthTransactions, state.keywords]);
+
+      const handleAddKeyword = (e) => {
+        e.preventDefault();
+        const trimmed = newKwLabel.trim();
+        if (!trimmed) return;
+        const id = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+        if (state.keywords.some((k) => k.id === id)) {
+          notify('error', `Kata kunci "${trimmed}" sudah ada.`);
+          return;
+        }
+        const created = {
+          id,
+          label: trimmed,
+          type: newKwType,
+          color: newKwColor,
+          desc: newKwDesc.trim() || `Kategori kustom ${trimmed}`,
+        };
+        setState((prev) => ({
+          ...prev,
+          keywords: [...prev.keywords, created],
+        }));
+        setNewKwLabel('');
+        setNewKwDesc('');
+        notify('success', `Kata kunci "${trimmed}" berhasil ditambahkan.`);
+      };
+
+      const handleDeleteKeyword = (id) => {
+        if (['masuk', 'luar'].includes(id)) {
+          notify('error', 'Kata kunci utama (Masuk & Luar) tidak dapat dihapus.');
+          return;
+        }
+        setState((prev) => ({
+          ...prev,
+          keywords: prev.keywords.filter((k) => k.id !== id),
+        }));
+        notify('info', 'Kata kunci dihapus.');
+      };
+
+      const handleSaveBudget = (e) => {
+        e.preventDefault();
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            estimatedSalary: Number(budgetDraft.estimatedSalary) || 0,
+            paydayDate: Math.min(31, Math.max(1, Number(budgetDraft.paydayDate) || 28)),
+            weeklySafeLimit: Number(budgetDraft.weeklySafeLimit) || 0,
+            weeklyMaxLimit: Number(budgetDraft.weeklyMaxLimit) || 0,
+          },
+        }));
+        notify('success', 'Pengaturan gaji & batas jajan mingguan disimpan.');
+      };
+
+      const handleAddTemplate = (e) => {
+        e.preventDefault();
+        const amt = parseAmountToken(tplAmount);
+        if (!tplTitle.trim() || !amt) {
+          notify('error', 'Isi nama pos rutin dan nominal yang valid.');
+          return;
+        }
+        const item = {
+          id: 'tpl-' + Date.now(),
+          keyword: tplKeyword,
+          title: tplTitle.trim(),
+          amount: amt,
+          isJajan: tplIsJajan,
+        };
+        setState((prev) => ({
+          ...prev,
+          templates: [...prev.templates, item],
+        }));
+        setTplTitle('');
+        setTplAmount('');
+        setTplIsJajan(false);
+        notify('success', 'Item pos rutin ditambahkan.');
+      };
+
+      const handleUpdateTemplateAmount = (id, rawVal) => {
+        const amt = parseAmountToken(rawVal);
+        if (amt === null) return;
+        setState((prev) => ({
+          ...prev,
+          templates: prev.templates.map((t) => (t.id === id ? { ...t, amount: amt } : t)),
+        }));
+      };
+
+      const handleDeleteTemplate = (id) => {
+        setState((prev) => ({
+          ...prev,
+          templates: prev.templates.filter((t) => t.id !== id),
+        }));
+      };
+
+      const handleAddGoal = (e) => {
+        e.preventDefault();
+        const targetAmt = parseAmountToken(goalTarget);
+        if (!goalName.trim() || !targetAmt || targetAmt <= 0) {
+          notify('error', 'Masukkan nama target dan nominal target yang valid.');
+          return;
+        }
+        const newGoal = {
+          id: 'goal-' + Date.now(),
+          name: goalName.trim(),
+          targetAmount: targetAmt,
+          savedAmount: 0,
+          deadline: goalDeadline || '',
+        };
+        setState((prev) => ({
+          ...prev,
+          goals: [...prev.goals, newGoal],
+        }));
+        setGoalName('');
+        setGoalTarget('');
+        setGoalDeadline('');
+        notify('success', `Target "${newGoal.name}" ditambahkan.`);
+      };
+
+      const handleGoalTopup = (goalId) => {
+        const amt = parseAmountToken(goalTopupMap[goalId] || '');
+        if (!amt || amt <= 0) {
+          notify('error', 'Masukkan nominal setoran target yang valid.');
+          return;
+        }
+        const goalObj = state.goals.find((g) => g.id === goalId);
+        setState((prev) => ({
+          ...prev,
+          goals: prev.goals.map((g) =>
+            g.id === goalId ? { ...g, savedAmount: (Number(g.savedAmount) || 0) + amt } : g
+          ),
+        }));
+        addTransaction({
+          keywordId: state.keywords.some((k) => k.id === 'target') ? 'target' : 'tabungan',
+          amount: amt,
+          note: `Setoran Target: ${goalObj ? goalObj.name : 'Target'}`,
+          date: getTodayDateStr(),
+          isJajan: false,
+        });
+        setGoalTopupMap((prev) => ({ ...prev, [goalId]: '' }));
+      };
+
+      const handleDeleteGoal = (id) => {
+        setState((prev) => ({
+          ...prev,
+          goals: prev.goals.filter((g) => g.id !== id),
+        }));
+      };
+
+      const handleExportJSON = () => {
+        const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `backup-keuangan-${getTodayDateStr()}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        notify('success', 'File backup (.JSON) berhasil diunduh.');
+      };
+
+      const handleImportJSON = (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            if (!parsed || typeof parsed !== 'object') throw new Error('Format tidak valid');
+            setState({
+              keywords: Array.isArray(parsed.keywords) && parsed.keywords.length ? parsed.keywords : DEFAULT_KEYWORDS,
+              settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+              templates: Array.isArray(parsed.templates) ? parsed.templates : DEFAULT_TEMPLATES,
+              transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+              goals: Array.isArray(parsed.goals) ? parsed.goals : [],
+            });
+            notify('success', 'Data berhasil dipulihkan dari file backup.');
+          } catch (err) {
+            notify('error', 'Gagal membaca file backup. Pastikan file berformat .JSON valid.');
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      };
+
+      const handleExportCSV = () => {
+        const headers = ['Tanggal', 'Kata Kunci', 'Jenis', 'Keterangan', 'Jajan Mingguan', 'Nominal'];
+        const rows = monthTransactions.map((tx) => {
+          const kw = state.keywords.find((k) => k.id === tx.keyword);
+          return [
+            tx.date,
+            kw ? kw.label : tx.keyword,
+            kw ? kw.type : 'expense',
+            `"${(tx.note || '').replace(/"/g, '""')}"`,
+            tx.isJajan ? 'Ya' : 'Tidak',
+            tx.amount,
+          ].join(',');
+        });
+        const csvContent = [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `laporan-keuangan-${selectedMonth}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+        notify('success', `Laporan CSV bulan ${selectedMonth} diunduh.`);
+      };
+
+      const handleResetAll = () => {
+        const confirmed = window.confirm('Yakin ingin mereset semua data transaksi, target, dan pengaturan ke awal?');
+        if (!confirmed) return;
+        const fresh = {
+          keywords: DEFAULT_KEYWORDS,
+          settings: DEFAULT_SETTINGS,
+          templates: DEFAULT_TEMPLATES,
+          transactions: [],
+          goals: [
+            { id: 'goal-1', name: 'Target Renovasi Rumah', targetAmount: 10000000, savedAmount: 0, deadline: '2027-12-31' },
+          ],
+        };
+        setState(fresh);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+        notify('info', 'Semua data telah direset ke pengaturan awal.');
+      };
+
+      const getKwStyle = (kwId) => {
+        const kw = state.keywords.find((k) => k.id === kwId);
+        const c = kw && COLOR_MAP[kw.color] ? kw.color : 'indigo';
+        return COLOR_MAP[c];
+      };
+
+      return (
+        <div className="min-h-screen bg-slate-50 text-slate-900 pb-16">
+          <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+            <div className="max-w-4xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
+                  Catatan Keuangan Pribadi
+                </h1>
+                <p className="text-xs text-slate-500">
+                  Kata kunci: Masuk · Luar · Tabungan · Target · Darurat · Sedekah · Rekap
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-medium text-slate-600" htmlFor="month-select">
+                  Bulan:
+                </label>
+                <select
+                  id="month-select"
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  className="bg-slate-100 border border-slate-300 text-slate-800 text-sm rounded-lg px-2.5 py-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-slate-800"
+                >
+                  {availableMonths.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <nav className="max-w-4xl mx-auto px-4 flex gap-1 overflow-x-auto no-scrollbar border-t border-slate-100">
+              {[
+                { id: 'catat', label: 'Catat & Jajan' },
+                { id: 'rekap', label: 'Rekap & Total' },
+                { id: 'target', label: 'Target' },
+                { id: 'perbaikan', label: 'PERBAIKAN' },
+              ].map((tab) => {
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`px-4 py-2.5 text-sm font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                      isActive
+                        ? 'border-slate-900 text-slate-900'
+                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </nav>
+          </header>
+
+          {feedback && (
+            <div className="max-w-4xl mx-auto px-4 mt-3">
+              <div
+                className={`px-4 py-2.5 rounded-xl text-sm font-medium border ${
+                  feedback.type === 'error'
+                    ? 'bg-rose-50 text-rose-800 border-rose-200'
+                    : feedback.type === 'info'
+                    ? 'bg-slate-100 text-slate-800 border-slate-200'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                }`}
+              >
+                {feedback.message}
+              </div>
+            </div>
+          )}
+
+          <main className="max-w-4xl mx-auto px-4 mt-5 space-y-6">
+            {activeTab === 'catat' && (
+              <>
+                <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">Ketik Cepat (Kata Kunci)</h2>
+                      <p className="text-xs text-slate-500">
+                        Contoh: <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded">luar : 35k bensin</span> atau{' '}
+                        <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded">masuk : 2.15jt gaji</span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={applyRoutineTemplates}
+                      className="text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white px-3 py-2 rounded-xl transition"
+                    >
+                      + Isi Pos Rutin ({selectedMonth})
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleQuickSubmit} className="space-y-3">
+                    <textarea
+                      rows={2}
+                      value={quickText}
+                      onChange={(e) => setQuickText(e.target.value)}
+                      placeholder="Ketik di sini... bisa beberapa baris sekaligus, misal:&#10;luar : 3k jajan&#10;luar : 5k es"
+                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <input
+                          type="date"
+                          value={quickDate}
+                          onChange={(e) => setQuickDate(e.target.value)}
+                          className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                        />
+                        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={quickIsJajan}
+                            onChange={(e) => setQuickIsJajan(e.target.checked)}
+                            className="rounded border-slate-300"
+                          />
+                          Tandai sebagai Jajan Mingguan
+                        </label>
+                      </div>
+                      <button
+                        type="submit"
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold px-5 py-2 rounded-xl transition"
+                      >
+                        Simpan Catatan
+                      </button>
+                    </div>
+                  </form>
+                </section>
+
+                <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+                  <h2 className="text-base font-bold text-slate-900 mb-3">Input Manual Terstruktur</h2>
+                  <form onSubmit={handleManualSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Kata Kunci</label>
+                      <select
+                        value={manualKeyword}
+                        onChange={(e) => setManualKeyword(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                      >
+                        {state.keywords.map((kw) => (
+                          <option key={kw.id} value={kw.id}>
+                            {kw.label} ({kw.type === 'income' ? 'Masuk' : kw.type === 'saving' ? 'Sisihan' : 'Keluar'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Nominal (mis. 35k / 50000)</label>
+                      <input
+                        type="text"
+                        value={manualAmount}
+                        onChange={(e) => setManualAmount(e.target.value)}
+                        placeholder="Contoh: 35k"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Keterangan</label>
+                      <input
+                        type="text"
+                        value={manualNote}
+                        onChange={(e) => setManualNote(e.target.value)}
+                        placeholder="Contoh: Bensin / Kopi"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Tanggal</label>
+                      <input
+                        type="date"
+                        value={manualDate}
+                        onChange={(e) => setManualDate(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={manualIsJajan}
+                          onChange={(e) => setManualIsJajan(e.target.checked)}
+                          className="rounded border-slate-300"
+                        />
+                        Hitung dalam Range Jajan Mingguan
+                      </label>
+                      <button
+                        type="submit"
+                        className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold px-4 py-2 rounded-xl"
+                      >
+                        Tambah Transaksi
+                      </button>
+                    </div>
+                  </form>
+                </section>
+
+                <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">Range Jajan Mingguan</h2>
+                      <p className="text-xs text-slate-500">
+                        Aman: ≤ {formatRupiah(state.settings.weeklySafeLimit)} · Batas Maks: {formatRupiah(state.settings.weeklyMaxLimit)}
+                      </p>
+                    </div>
+                    <span className="text-xs font-bold bg-slate-100 text-slate-800 px-3 py-1 rounded-full">
+                      Total Jajan Bulan Ini: {formatRupiah(summary.totalJajan)}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    {[1, 2, 3, 4].map((wk) => {
+                      const spent = summary.weeklyJajan[wk] || 0;
+                      const safe = state.settings.weeklySafeLimit || 125000;
+                      const max = state.settings.weeklyMaxLimit || 150000;
+                      let statusLabel = 'Aman';
+                      let statusClass = 'bg-emerald-100 text-emerald-800';
+                      let barClass = 'bg-emerald-500';
+                      if (spent > max) {
+                        statusLabel = 'Overbudget';
+                        statusClass = 'bg-rose-100 text-rose-800';
+                        barClass = 'bg-rose-500';
+                      } else if (spent > safe) {
+                        statusLabel = 'Waspada';
+                        statusClass = 'bg-amber-100 text-amber-800';
+                        barClass = 'bg-amber-500';
+                      }
+                      const pct = Math.min(100, Math.round((spent / Math.max(max, 1)) * 100));
+
+                      return (
+                        <div key={wk} className="rounded-xl border border-slate-200 p-3.5 bg-slate-50/60">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <span className="text-xs font-bold text-slate-700">Minggu {wk}</span>
+                            <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${statusClass}`}>
+                              {statusLabel}
+                            </span>
+                          </div>
+                          <div className="text-base font-bold text-slate-900">{formatRupiah(spent)}</div>
+                          <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden mt-2">
+                            <div className={`h-full ${barClass}`} style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="text-base font-bold text-slate-900">
+                      Riwayat Transaksi ({selectedMonth})
+                    </h2>
+                    <span className="text-xs text-slate-500">{monthTransactions.length} catatan</span>
+                  </div>
+
+                  {monthTransactions.length === 0 ? (
+                    <div className="text-center py-8 text-sm text-slate-500">
+                      Belum ada transaksi di bulan {selectedMonth}. Gunakan kolom Ketik Cepat di atas untuk mulai mencatat.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {monthTransactions.map((tx) => {
+                        const kwObj = state.keywords.find((k) => k.id === tx.keyword);
+                        const style = getKwStyle(tx.keyword);
+                        return (
+                          <div key={tx.id} className="py-3 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${style.badge}`}>
+                                  {kwObj ? kwObj.label : tx.keyword}
+                                </span>
+                                <span className="text-xs text-slate-400">{tx.date}</span>
+                                {tx.isJajan && (
+                                  <span className="text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
+                                    Jajan
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-sm font-medium text-slate-800 truncate mt-1">{tx.note}</p>
+                            </div>
+                            <div className="flex items-center gap-3 shrink-0">
+                              <span className="text-sm font-bold text-slate-900">{formatRupiah(tx.amount)}</span>
+                              <button
+                                type="button"
+                                onClick={() => deleteTransaction(tx.id)}
+                                className="text-xs text-rose-600 hover:text-rose-800 font-medium px-2 py-1 rounded hover:bg-rose-50"
+                                title="Hapus transaksi"
+                              >
+                                Hapus
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+
+            {activeTab === 'rekap' && (
+              <>
+                <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                    <div className="text-xs font-semibold text-emerald-700">Total Pemasukan (Masuk)</div>
+                    <div className="text-xl font-bold text-slate-900 mt-1">{formatRupiah(summary.totalIncome)}</div>
+                  </div>
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                    <div className="text-xs font-semibold text-rose-700">Total Pengeluaran (Luar & Sedekah)</div>
+                    <div className="text-xl font-bold text-slate-900 mt-1">{formatRupiah(summary.totalExpense)}</div>
+                  </div>
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                    <div className="text-xs font-semibold text-sky-700">Total Sisihan (Tabungan/Target/Darurat)</div>
+                    <div className="text-xl font-bold text-slate-900 mt-1">{formatRupiah(summary.totalSaving)}</div>
+                  </div>
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                    <div className="text-xs font-semibold text-slate-600">Sisa Uang Bulan Ini (Rekap)</div>
+                    <div
+                      className={`text-xl font-bold mt-1 ${
+                        summary.remainingCash < 0 ? 'text-rose-600' : 'text-emerald-700'
+                      }`}
+                    >
+                      {formatRupiah(summary.remainingCash)}
+                    </div>
+                  </div>
+                </section>
+
+                <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">Rincian Total Per Kata Kunci ({selectedMonth})</h2>
+                      <p className="text-xs text-slate-500">
+                        Estimasi Gaji Acuan: {formatRupiah(state.settings.estimatedSalary)} (Tanggal Gajian: {state.settings.paydayDate})
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleExportCSV}
+                      className="text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 rounded-xl"
+                    >
+                      Unduh CSV
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {state.keywords.map((kw) => {
+                      const style = getKwStyle(kw.id);
+                      const total = summary.totalsByKw[kw.id] || 0;
+                      return (
+                        <div key={kw.id} className={`rounded-xl border p-4 ${style.bg} ${style.border}`}>
+                          <div className="flex items-center justify-between">
+                            <span className={`text-sm font-bold ${style.text}`}>{kw.label}</span>
+                            <span className="text-[11px] font-medium uppercase tracking-wide text-slate-600">
+                              {kw.type}
+                            </span>
+                          </div>
+                          <div className="text-lg font-extrabold text-slate-900 mt-1.5">{formatRupiah(total)}</div>
+                          <p className="text-xs text-slate-600 mt-1">{kw.desc}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              </>
+            )}
+
+            {activeTab === 'target' && (
+              <>
+                <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+                  <h2 className="text-base font-bold text-slate-900 mb-3">Tambah Target Impian</h2>
+                  <form onSubmit={handleAddGoal} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <input
+                      type="text"
+                      value={goalName}
+                      onChange={(e) => setGoalName(e.target.value)}
+                      placeholder="Nama target (mis. Renovasi Rumah)"
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    />
+                    <input
+                      type="text"
+                      value={goalTarget}
+                      onChange={(e) => setGoalTarget(e.target.value)}
+                      placeholder="Nominal target (mis. 5jt)"
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="date"
+                        value={goalDeadline}
+                        onChange={(e) => setGoalDeadline(e.target.value)}
+                        className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                      <button
+                        type="submit"
+                        className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold px-4 py-2 rounded-xl shrink-0"
+                      >
+                        Simpan
+                      </button>
+                    </div>
+                  </form>
+                </section>
+
+                <section className="space-y-3">
+                  {state.goals.map((g) => {
+                    const saved = Number(g.savedAmount) || 0;
+                    const target = Math.max(1, Number(g.targetAmount) || 1);
+                    const pct = Math.min(100, Math.round((saved / target) * 100));
+
+                    return (
+                      <div key={g.id} className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <h3 className="text-base font-bold text-slate-900">{g.name}</h3>
+                            <p className="text-xs text-slate-500">
+                              Terkumpul {formatRupiah(saved)} dari {formatRupiah(g.targetAmount)} ({pct}%)
+                              {g.deadline ? ` · Deadline: ${g.deadline}` : ''}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGoal(g.id)}
+                            className="text-xs text-rose-600 hover:underline"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+
+                        <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden mt-3">
+                          <div className="h-full bg-violet-600" style={{ width: `${pct}%` }} />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 mt-3">
+                          <input
+                            type="text"
+                            value={goalTopupMap[g.id] || ''}
+                            onChange={(e) => setGoalTopupMap((prev) => ({ ...prev, [g.id]: e.target.value }))}
+                            placeholder="Setor dana (mis. 250k)"
+                            className="rounded-xl border border-slate-300 px-3 py-1.5 text-sm w-44"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleGoalTopup(g.id)}
+                            className="bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl"
+                          >
+                            + Setor & Catat
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
+              </>
+            )}
+
+            {activeTab === 'perbaikan' && (
+              <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-5">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">Menu PERBAIKAN & Kustomisasi</h2>
+                  <p className="text-xs text-slate-500">
+                    Ubah atau tambah kata kunci, batas jajan & estimasi gaji, pos rutin bulanan, serta backup/restore data.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+                  {[
+                    { id: 'keywords', label: 'Kata Kunci' },
+                    { id: 'budget', label: 'Gaji & Batas Jajan' },
+                    { id: 'templates', label: 'Pos Rutin Bulanan' },
+                    { id: 'data', label: 'Backup, Restore & Reset' },
+                  ].map((sub) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setRepairTab(sub.id)}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
+                        repairTab === sub.id
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+
+                {repairTab === 'keywords' && (
+                  <div className="space-y-4">
+                    <form onSubmit={handleAddKeyword} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                      <input
+                        type="text"
+                        value={newKwLabel}
+                        onChange={(e) => setNewKwLabel(e.target.value)}
+                        placeholder="Kata kunci baru (mis. Cicilan)"
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                      />
+                      <select
+                        value={newKwType}
+                        onChange={(e) => setNewKwType(e.target.value)}
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="expense">Pengeluaran</option>
+                        <option value="income">Pemasukan</option>
+                        <option value="saving">Sisihan / Tabungan</option>
+                      </select>
+                      <select
+                        value={newKwColor}
+                        onChange={(e) => setNewKwColor(e.target.value)}
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                      >
+                        {Object.keys(COLOR_MAP).map((c) => (
+                          <option key={c} value={c}>
+                            Warna: {c}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={newKwDesc}
+                        onChange={(e) => setNewKwDesc(e.target.value)}
+                        placeholder="Keterangan singkat"
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                      />
+                      <button
+                        type="submit"
+                        className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold px-4 py-2 rounded-lg"
+                      >
+                        + Tambah
+                      </button>
+                    </form>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {state.keywords.map((kw) => {
+                        const st = getKwStyle(kw.id);
+                        return (
+                          <div key={kw.id} className="flex items-center justify-between p-3 rounded-xl border border-slate-200">
+                            <div>
+                              <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${st.badge}`}>
+                                {kw.label}
+                              </span>
+                              <span className="text-xs text-slate-500 ml-2">({kw.type})</span>
+                              <p className="text-xs text-slate-600 mt-1">{kw.desc}</p>
+                            </div>
+                            {!['masuk', 'luar'].includes(kw.id) && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteKeyword(kw.id)}
+                                className="text-xs text-rose-600 hover:underline"
+                              >
+                                Hapus
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {repairTab === 'budget' && (
+                  <form onSubmit={handleSaveBudget} className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Estimasi Gaji Bulanan (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        value={budgetDraft.estimatedSalary}
+                        onChange={(e) => setBudgetDraft((p) => ({ ...p, estimatedSalary: e.target.value }))}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Tanggal Gajian Rutin (1–31)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="31"
+                        value={budgetDraft.paydayDate}
+                        onChange={(e) => setBudgetDraft((p) => ({ ...p, paydayDate: e.target.value }))}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Batas Aman Jajan Mingguan (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        value={budgetDraft.weeklySafeLimit}
+                        onChange={(e) => setBudgetDraft((p) => ({ ...p, weeklySafeLimit: e.target.value }))}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Batas Maksimal Jajan Mingguan (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        value={budgetDraft.weeklyMaxLimit}
+                        onChange={(e) => setBudgetDraft((p) => ({ ...p, weeklyMaxLimit: e.target.value }))}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <button
+                        type="submit"
+                        className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold px-5 py-2.5 rounded-xl"
+                      >
+                        Simpan Pengaturan
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {repairTab === 'templates' && (
+                  <div className="space-y-4">
+                    <form onSubmit={handleAddTemplate} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                      <select
+                        value={tplKeyword}
+                        onChange={(e) => setTplKeyword(e.target.value)}
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                      >
+                        {state.keywords.map((k) => (
+                          <option key={k.id} value={k.id}>
+                            {k.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={tplTitle}
+                        onChange={(e) => setTplTitle(e.target.value)}
+                        placeholder="Nama pos (mis. Token Listrik)"
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                      />
+                      <input
+                        type="text"
+                        value={tplAmount}
+                        onChange={(e) => setTplAmount(e.target.value)}
+                        placeholder="Nominal (mis. 200k)"
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                      />
+                      <button
+                        type="submit"
+                        className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold px-4 py-2 rounded-lg"
+                      >
+                        + Tambah Pos
+                      </button>
+                    </form>
+
+                    <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                      {state.templates.map((tpl) => (
+                        <div key={tpl.id} className="p-3 bg-white flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <span className="text-xs font-bold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-700 mr-2">
+                              {tpl.keyword}
+                            </span>
+                            <span className="text-sm font-semibold text-slate-800">{tpl.title}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-slate-700">{formatRupiah(tpl.amount)}</span>
+                            <input
+                              type="text"
+                              defaultValue={tpl.amount}
+                              onBlur={(e) => handleUpdateTemplateAmount(tpl.id, e.target.value)}
+                              className="w-28 rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                              title="Ubah nominal lalu klik di luar kotak"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTemplate(tpl.id)}
+                              className="text-xs text-rose-600 hover:underline px-1.5"
+                            >
+                              Hapus
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {repairTab === 'data' && (
+                  <div className="space-y-4 max-w-xl">
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                      <h3 className="text-sm font-bold text-slate-900">Backup & Restore Data (.JSON)</h3>
+                      <p className="text-xs text-slate-600">
+                        Simpan cadangan seluruh transaksi, target, kata kunci, dan pengaturan ke file .JSON, atau pulihkan kembali kapan saja.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                        <button
+                          type="button"
+                          onClick={handleExportJSON}
+                          className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2 rounded-xl"
+                        >
+                          Unduh Backup (.JSON)
+                        </button>
+                        <label className="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-semibold px-4 py-2 rounded-xl cursor-pointer">
+                          Pulihkan File (.JSON)
+                          <input type="file" accept=".json,application/json" onChange={handleImportJSON} className="hidden" />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/60 space-y-2">
+                      <h3 className="text-sm font-bold text-rose-900">Reset Semua Data</h3>
+                      <p className="text-xs text-rose-700">
+                        Menghapus seluruh catatan transaksi dan mengembalikan pengaturan ke bawaan awal. Pastikan sudah melakukan backup jika diperlukan.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleResetAll}
+                        className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold px-4 py-2 rounded-xl"
+                      >
+                        Reset Data Sekarang
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+          </main>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
